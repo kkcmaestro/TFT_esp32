@@ -1,0 +1,246 @@
+To Run the display on an ESP 32 use the below guidelines
+
+
+================================================================================
+         ILI9341 2.8" TFT DISPLAY + ESP32 — COMPLETE SETUP GUIDE
+================================================================================
+Display  : 2.8 inch SPI Touch Screen Module TFT Interface 240x320
+Driver   : ILI9341
+MCU      : ESP32
+Library  : TFT_eSPI by Bodmer
+================================================================================
+
+
+--------------------------------------------------------------------------------
+1. WIRING (ESP32 → ILI9341 TFT)
+--------------------------------------------------------------------------------
+
+  TFT Pin        ESP32 Pin
+  ─────────────────────────
+  VCC       →    3.3V        (DO NOT use 5V — will damage display)
+  GND       →    GND
+  CS        →    GPIO 15
+  RESET     →    GPIO 4
+  DC / RS   →    GPIO 2
+  SDI/MOSI  →    GPIO 23
+  SCK/CLK   →    GPIO 18
+  SDO/MISO  →    GPIO 19
+  LED/BL    →    3.3V        (connect directly for full brightness)
+                             (connect to PWM GPIO for brightness control)
+
+NOTE: LED/BL pin MUST be connected — without it the screen appears completely
+      black even if code is running correctly.
+
+
+--------------------------------------------------------------------------------
+2. LIBRARY SETUP — TFT_eSPI User_Setup.h
+--------------------------------------------------------------------------------
+
+Location: Documents/Arduino/libraries/TFT_eSPI/User_Setup.h
+
+Required settings — make sure these are uncommented and set correctly:
+
+  #define ILI9341_DRIVER
+
+  #define TFT_MISO 19
+  #define TFT_MOSI 23
+  #define TFT_SCLK 18
+  #define TFT_CS   15
+  #define TFT_DC    2
+  #define TFT_RST   4
+
+  #define TFT_WIDTH  240
+  #define TFT_HEIGHT 320
+
+  #define TFT_RGB_ORDER TFT_RGB     // RGB not BGR for this module
+
+  #define SPI_FREQUENCY  40000000
+
+Comment out all other driver definitions except ILI9341_DRIVER.
+Comment out the ESP8266 PIN_Dx pin definitions.
+
+
+--------------------------------------------------------------------------------
+3. REQUIRED CODE INIT SEQUENCE (use this at the start of EVERY sketch)
+--------------------------------------------------------------------------------
+
+  tft.init();
+  tft.setRotation(1);          // landscape mode — 320x240
+  tft.writecommand(0x36);      // MADCTL — fixes garbage pixels on right side
+  tft.writedata(0x40);         // correct value for this module
+  tft.invertDisplay(0);        // required for correct colour output
+  tft.fillScreen(TFT_BLACK);   // clear screen
+
+NOTE: All 5 lines are required. Removing any one of them causes either:
+  - Garbage pixels on part of the screen
+  - Wrong colour order (red shows as blue etc.)
+  - Screen not fully clearing
+
+
+--------------------------------------------------------------------------------
+4. CORRECT SCREEN DIMENSIONS IN CODE
+--------------------------------------------------------------------------------
+
+Do NOT hardcode width/height. Use library functions instead:
+
+  tft.width()    // returns 320 in rotation 1
+  tft.height()   // returns 240 in rotation 1
+
+This prevents garbage pixel issues caused by wrong dimension assumptions.
+
+
+--------------------------------------------------------------------------------
+5. THINGS THAT DIDN'T WORK AND WORKAROUNDS
+--------------------------------------------------------------------------------
+
+PROBLEM 1: Garbage pixels on 25% of screen (right side or top)
+  Cause   : Library defaulting to wrong screen dimensions / rotation
+  Fix     : Use setRotation(1) + writecommand(0x36) + writedata(0x40)
+  Note    : setRotation(0) and setRotation(4) did NOT work reliably
+            Only setRotation(1) with the MADCTL command fixed it fully
+
+PROBLEM 2: Red shows as blue, blue shows as red
+  Cause   : Module uses RGB colour order, library defaulted to BGR
+  Fix     : Set #define TFT_RGB_ORDER TFT_RGB in User_Setup.h
+            AND add tft.invertDisplay(0) in code
+  Note    : Using only User_Setup.h change OR only invertDisplay alone
+            did not fix it — both are required together
+
+PROBLEM 3: writecommand(0x36) reversed colour fix from User_Setup.h
+  Cause   : MADCTL command overrides the RGB/BGR setting from User_Setup.h
+  Fix     : Use writedata(0x40) instead of 0x48
+            0x48 = BGR on, 0x40 = BGR off in MADCTL register
+
+PROBLEM 4: Adafruit ILI9341 library pushImage not found
+  Cause   : Adafruit library uses drawRGBBitmap not pushImage
+  Fix     : Switched to TFT_eSPI library which supports pushImage
+            and is faster and more compatible with ESP32
+
+PROBLEM 5: JPEG image showing wrong colours (blue tint)
+  Cause   : Byte order mismatch between JPEG decoder and display
+  Fix     : TJpg_Decoder with setSwapBytes(true) + TFT_eSPI pushImage
+
+PROBLEM 6: sizeof() not working with PROGMEM uint8_t arrays
+  Cause   : PROGMEM on ESP32 behaves differently than AVR
+  Fix     : Use hardcoded array size from the comment at top of image.h
+            e.g. // array size is 36528 → use 36528 directly
+
+PROBLEM 7: image.c extension causing PROGMEM compile error
+  Cause   : ImageConverter website saves as .c not .h
+            .c files have different PROGMEM handling
+  Fix     : Rename .c to .h (enable file extensions in Windows Explorer)
+            OR use rinkydinkelectronics.com converter instead
+            which outputs correct .h format
+
+PROBLEM 8: Nothing showing on Serial Monitor
+  Cause   : Code not uploading or Serial Monitor opened too late
+  Fix     : Hold BOOT button on ESP32 during upload when Connecting... appears
+            Open Serial Monitor BEFORE clicking upload
+            Press EN/RST button after upload completes
+
+PROBLEM 9: Colours inverted after using tft.invertDisplay()
+  Cause   : invertDisplay(1) swaps all colours
+  Fix     : Use invertDisplay(0) — OFF is correct for this module
+
+PROBLEM 10: Screen partially filled, old image remaining
+  Cause   : fillScreen not reaching all pixels
+  Fix     : Use tft.width() and tft.height() instead of hardcoded values
+            The correct MADCTL + rotation combo fixes the root cause
+
+
+--------------------------------------------------------------------------------
+6. BASIC USAGE EXAMPLES
+--------------------------------------------------------------------------------
+
+-- Fill screen with colour --
+  tft.fillScreen(TFT_RED);
+
+-- Draw text --
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);  // text colour, background colour
+  tft.setTextSize(2);                       // 1=small, 2=medium, 3=large
+  tft.setCursor(10, 10);                    // x, y position
+  tft.println("Hello World!");
+
+-- Draw rectangle --
+  tft.fillRect(x, y, width, height, TFT_BLUE);
+
+-- Draw horizontal/vertical lines --
+  tft.drawFastHLine(0, 120, tft.width(), TFT_WHITE);   // horizontal
+  tft.drawFastVLine(160, 0, tft.height(), TFT_WHITE);  // vertical
+
+-- Draw circle --
+  tft.fillCircle(x, y, radius, TFT_GREEN);
+
+-- Available colours --
+  TFT_BLACK, TFT_WHITE, TFT_RED, TFT_GREEN, TFT_BLUE,
+  TFT_YELLOW, TFT_CYAN, TFT_MAGENTA, TFT_ORANGE,
+  TFT_DARKGREEN, TFT_NAVY, TFT_DARKGREY, TFT_LIGHTGREY
+
+-- Display JPEG image --
+  #include <TJpg_Decoder.h>
+  #include "image.h"   // converted with notisrac.github.io/FileToCArray/
+                       // settings: uint8_t, hex format
+
+  TJpgDec.setJpgScale(1);
+  TJpgDec.setSwapBytes(true);
+  TJpgDec.setCallback(tftOutput);
+  TJpgDec.drawJpg(0, 0, image1, 36528);  // use actual array size
+
+  bool tftOutput(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bitmap) {
+    if (y >= tft.height()) return 0;
+    tft.pushImage(x, y, w, h, bitmap);
+    return 1;
+  }
+
+
+--------------------------------------------------------------------------------
+7. BACKLIGHT BRIGHTNESS CONTROL (optional)
+--------------------------------------------------------------------------------
+
+Instead of connecting LED/BL to 3.3V directly, connect to a GPIO pin
+and use PWM to control brightness:
+
+  #define TFT_BL 32
+
+  ledcSetup(0, 5000, 8);     // channel, frequency, resolution
+  ledcAttachPin(TFT_BL, 0);  // pin, channel
+  ledcWrite(0, 150);          // 0 = off, 255 = full brightness
+
+
+--------------------------------------------------------------------------------
+8. ATMEGA1284P NOTES
+--------------------------------------------------------------------------------
+
+The display also works with ATmega1284P using Adafruit ILI9341 library.
+TFT_eSPI does NOT support AVR microcontrollers.
+
+  Wiring for ATmega1284P:
+  CS   → Pin 12
+  DC   → Pin 2
+  RST  → Pin 3
+  MOSI → Pin 13
+  CLK  → Pin 11
+  MISO → Pin 14
+
+Limitations on ATmega1284P:
+  - No JPEG image display (not enough RAM)
+  - Slower rendering than ESP32
+  - No BGR colour issue (Adafruit library handles it correctly)
+  - No writecommand fix needed (garbage pixel issue is ESP32 specific)
+
+
+--------------------------------------------------------------------------------
+9. LIBRARIES REQUIRED
+--------------------------------------------------------------------------------
+
+  TFT_eSPI        by Bodmer       (main display library for ESP32)
+  TJpg_Decoder    by Bodmer       (JPEG image decoding)
+  Adafruit GFX    by Adafruit     (for ATmega1284P only)
+  Adafruit ILI9341 by Adafruit    (for ATmega1284P only)
+
+Install via: Arduino IDE → Sketch → Include Library → Manage Libraries
+
+
+================================================================================
+END OF README
+================================================================================
